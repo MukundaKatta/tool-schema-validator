@@ -7,9 +7,21 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+__version__ = "0.1.0"
+
 
 @dataclass
 class ValidationIssue:
+    """A single problem found while validating a tool schema.
+
+    Attributes:
+        field: Dotted path to the offending field, e.g.
+            ``"input_schema.properties"``.
+        reason: Human-readable explanation of the problem.
+        severity: ``"error"`` (the schema will be rejected) or ``"warning"``
+            (allowed, but probably unintended). Defaults to ``"error"``.
+    """
+
     field: str
     reason: str
     severity: str = "error"  # "error" | "warning"
@@ -20,20 +32,33 @@ class ValidationIssue:
 
 @dataclass
 class ValidationResult:
+    """The outcome of validating one tool schema against a provider.
+
+    Attributes:
+        schema: The original schema that was validated.
+        issues: Every :class:`ValidationIssue` found (errors and warnings).
+        provider: Name of the provider the schema was checked against.
+
+    A result is truthy when it is :attr:`valid`, so ``if result:`` works.
+    """
+
     schema: dict[str, Any]
     issues: list[ValidationIssue] = field(default_factory=list)
     provider: str = ""
 
     @property
     def valid(self) -> bool:
+        """``True`` when there are no error-severity issues."""
         return not any(i.severity == "error" for i in self.issues)
 
     @property
     def errors(self) -> list[ValidationIssue]:
+        """Only the error-severity issues."""
         return [i for i in self.issues if i.severity == "error"]
 
     @property
     def warnings(self) -> list[ValidationIssue]:
+        """Only the warning-severity issues."""
         return [i for i in self.issues if i.severity == "warning"]
 
     def __bool__(self) -> bool:
@@ -41,6 +66,7 @@ class ValidationResult:
 
 
 def _check_common(schema: dict[str, Any]) -> list[ValidationIssue]:
+    """Check fields shared by every provider: ``name`` and ``description``."""
     issues: list[ValidationIssue] = []
     if "name" not in schema:
         issues.append(ValidationIssue("name", "Missing required field 'name'"))
@@ -58,6 +84,11 @@ def _check_common(schema: dict[str, Any]) -> list[ValidationIssue]:
 def _check_input_schema(
     input_schema: Any, prefix: str = "input_schema"
 ) -> list[ValidationIssue]:
+    """Validate a JSON-Schema-style parameter object.
+
+    Expects a ``dict`` with ``type == "object"`` and a ``properties`` dict whose
+    values are themselves dicts. A property without a ``type`` is a warning.
+    """
     issues: list[ValidationIssue] = []
     if not isinstance(input_schema, dict):
         issues.append(ValidationIssue(prefix, "Must be a JSON object (dict)"))
@@ -105,6 +136,10 @@ class SchemaValidator:
     """
 
     def validate_anthropic(self, schema: dict[str, Any]) -> ValidationResult:
+        """Validate an Anthropic tool definition.
+
+        Expects ``name``, ``description`` and an ``input_schema`` object.
+        """
         issues = _check_common(schema)
         if "input_schema" not in schema:
             issues.append(
@@ -115,6 +150,11 @@ class SchemaValidator:
         return ValidationResult(schema=schema, issues=issues, provider="anthropic")
 
     def validate_openai(self, schema: dict[str, Any]) -> ValidationResult:
+        """Validate an OpenAI tool definition.
+
+        Expects ``{"type": "function", "function": {...}}`` where the nested
+        ``function`` object carries ``name``, ``description`` and ``parameters``.
+        """
         issues: list[ValidationIssue] = []
         if schema.get("type") != "function":
             issues.append(
@@ -132,6 +172,11 @@ class SchemaValidator:
         return ValidationResult(schema=schema, issues=issues, provider="openai")
 
     def validate_gemini(self, schema: dict[str, Any]) -> ValidationResult:
+        """Validate a Gemini function declaration.
+
+        Expects ``name`` and ``description``; ``parameters`` is optional (Gemini
+        allows zero-argument tools) but is validated when present.
+        """
         issues = _check_common(schema)
         if "parameters" in schema:
             issues.extend(_check_input_schema(schema["parameters"]))
@@ -140,6 +185,10 @@ class SchemaValidator:
     def validate_all(
         self, schemas: list[dict[str, Any]], provider: str = "anthropic"
     ) -> list[ValidationResult]:
+        """Validate a list of schemas against one provider.
+
+        An unknown ``provider`` falls back to Anthropic validation.
+        """
         dispatch = {
             "anthropic": self.validate_anthropic,
             "openai": self.validate_openai,
@@ -151,7 +200,13 @@ class SchemaValidator:
     def all_valid(
         self, schemas: list[dict[str, Any]], provider: str = "anthropic"
     ) -> bool:
+        """Return ``True`` if every schema is valid for ``provider``."""
         return all(r.valid for r in self.validate_all(schemas, provider=provider))
 
 
-__all__ = ["SchemaValidator", "ValidationResult", "ValidationIssue"]
+__all__ = [
+    "SchemaValidator",
+    "ValidationResult",
+    "ValidationIssue",
+    "__version__",
+]
