@@ -1,5 +1,5 @@
 """Tests for tool-schema-validator."""
-import pytest
+
 from tool_schema_validator import SchemaValidator, ValidationResult, ValidationIssue
 
 VALID_ANTHROPIC = {
@@ -133,7 +133,9 @@ def test_validation_result_bool_true():
 
 
 def test_validation_result_bool_false():
-    r = ValidationResult(schema={}, issues=[ValidationIssue("x", "bad")], provider="test")
+    r = ValidationResult(
+        schema={}, issues=[ValidationIssue("x", "bad")], provider="test"
+    )
     assert bool(r) is False
 
 
@@ -158,3 +160,26 @@ def test_validate_anthropic_empty_name():
     schema = {**VALID_ANTHROPIC, "name": ""}
     result = v.validate_anthropic(schema)
     assert result.valid is False
+
+
+def test_validate_openai_function_not_dict():
+    v = SchemaValidator()
+    schema = {"type": "function", "function": "nope"}
+    result = v.validate_openai(schema)
+    assert result.valid is False
+    assert any(i.field == "function" for i in result.errors)
+
+
+def test_validate_gemini_bad_parameters_type():
+    v = SchemaValidator()
+    schema = {**VALID_GEMINI, "parameters": {"type": "array"}}
+    result = v.validate_gemini(schema)
+    assert result.valid is False
+
+
+def test_validate_all_unknown_provider_falls_back_to_anthropic():
+    v = SchemaValidator()
+    results = v.validate_all([VALID_ANTHROPIC], provider="does-not-exist")
+    assert len(results) == 1
+    assert results[0].provider == "anthropic"
+    assert results[0].valid is True
